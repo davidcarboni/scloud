@@ -1,6 +1,6 @@
 import {
   CopyObjectCommand,
-  DeleteObjectCommand, DeleteObjectsCommand, GetObjectCommand, GetObjectCommandOutput, paginateListObjectsV2, PutObjectCommand, S3Client,
+  DeleteObjectCommand, DeleteObjectsCommand, GetObjectCommand, GetObjectCommandOutput, ListObjectsV2Command, paginateListObjectsV2, PutObjectCommand, S3Client,
 } from '@aws-sdk/client-s3';
 import * as fs from 'fs';
 import { Readable } from 'stream';
@@ -229,6 +229,36 @@ export async function listObjects(bucket: string, prefix?: string, limit?: numbe
   }
 
   return keys;
+}
+
+/** An object in a listing: its key and size in bytes. */
+export interface ObjectSummary {
+  key: string;
+  size: number;
+}
+
+/**
+ * List one page of objects in the bucket that (optionally) match a prefix, with each object's size.
+ * Use this instead of listObjects when the caller pages through a large listing itself, for example across
+ * separate requests: pass the last key of one page as `startAfter` to get the next.
+ * @param limit Most objects to return. S3 returns at most 1,000 per call.
+ * @param startAfter Start listing after this key. It doesn't have to exist.
+ * @returns The page's objects in key order, and whether there are more after them.
+ * `more` comes from S3, so a page that's exactly full but is the last one still says false.
+ */
+export async function listObjectsPage(bucket: string, prefix?: string, limit?: number, startAfter?: string): Promise<{ objects: ObjectSummary[]; more: boolean; }> {
+  const page = await client.send(new ListObjectsV2Command({
+    Bucket: bucket,
+    Prefix: prefix,
+    MaxKeys: limit,
+    StartAfter: startAfter,
+  }));
+
+  const objects: ObjectSummary[] = [];
+  for (const obj of page.Contents || []) {
+    if (obj.Key) objects.push({ key: obj.Key, size: obj.Size ?? 0 });
+  }
+  return { objects, more: page.IsTruncated === true };
 }
 
 /**
